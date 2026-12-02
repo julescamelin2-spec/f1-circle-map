@@ -39,6 +39,7 @@ class RaceData:
     sectors: tuple[float, float] = (1 / 3, 2 / 3)                 # fins des secteurs 1 et 2 (progression 0..1)
     total_known: bool = True                                      # False en direct si le nombre de tours est inconnu
     quali: dict | None = None                                     # qualifs : segments Q1/Q2/Q3, éliminations
+    pit_lane: dict | None = None                                  # tracé de la voie des stands + progression d'entrée/sortie
     clock: list | None = None                                     # horloge de séance (Q1/Q2/Q3 ou essais libres)
     timed: bool = False                                           # essais / qualifs : classement au meilleur tour
     rotation: float | None = None                                 # angle du circuit (°) pour orienter le vent / le nord
@@ -286,6 +287,46 @@ def _clock(ses, laps):
     return q["seg"] if q else practice_info(ses, laps)
 
 
+# ➜ Exécute une fonction et renvoie None si elle échoue (donnée facultative : ne doit jamais bloquer le chargement).
+def _safe(fn):
+    try:
+        return fn()
+    except Exception:
+        return None
+
+
+# ➜ Reconstruit la voie des stands : trajectoire d'un arrêt typique (entrée → sortie) + progression d'entrée et de sortie sur la piste.
+def _pit_lane(t, xy, prog, pits):
+    cands, pin, pout = [], [], []
+    for abbr, wins in pits.items():
+        for a, b in wins:
+            i0, i1 = int(np.searchsorted(t, a)), int(np.searchsorted(t, b))
+            if i1 - i0 < 4 or i1 - i0 > 90 or i1 >= len(t):
+                continue
+            seg = np.asarray(xy[abbr][max(i0 - 1, 0):i1 + 2], dtype=float)
+            if not np.isfinite(seg).all():
+                continue
+            ln = float(np.hypot(*np.diff(seg, axis=0).T).sum())
+            cands.append((ln, seg))
+            pin.append(float(prog[abbr][i0]))
+            pout.append(float(prog[abbr][min(i1, len(t) - 1)]))
+    if len(cands) < 1:
+        return None
+    cands.sort(key=lambda c: c[0])
+    seg = cands[min(len(cands) - 1, int(len(cands) * 0.75))][1]
+    pts = [seg[0]]
+    for q in seg[1:]:                        # on enlève les points quasi immobiles (voiture arrêtée à son stand)
+        if np.hypot(*(q - pts[-1])) > 15:     # unités FastF1 = 1/10 de mètre → 1,5 m
+            pts.append(q)
+    if len(pts) < 3:
+        return None
+
+    def circ_mean(v):                        # moyenne d'angles : la progression est cyclique (0 = ligne d'arrivée)
+        a = np.asarray(v) * 2 * np.pi
+        return float((np.arctan2(np.sin(a).mean(), np.cos(a).mean()) / (2 * np.pi)) % 1)
+    return dict(xy=[[round(float(x), 1), round(float(y), 1)] for x, y in pts], pin=round(circ_mean(pin), 4), pout=round(circ_mean(pout), 4))
+
+
 # ➜ Construit un RaceData depuis une session FastF1 : projection sur le circuit, classement, abandons.
 def race_from_session(ses, title: str, step: float = 2.0, partial: bool = False,
                       total_laps: int | None = None, timed: bool = False) -> RaceData:
@@ -438,6 +479,7 @@ def race_from_session(ses, title: str, step: float = 2.0, partial: bool = False,
         timed=timed,
         quali=quali_info(ses, laps) if timed else None,
         clock=_clock(ses, laps) if timed else None,
+        pit_lane=_safe(lambda: _pit_lane(t, xy, prog, pits)),
         rotation=_rotation(ses),
     )
 
@@ -467,6 +509,12 @@ def load_race(year: int, gp: int | str, step: float = 2.0, session: str = "Cours
         raise RaceDataUnavailable(
             f"Impossible de charger cette séance ({type(e).__name__}) : elle n'est peut-être pas encore "
             f"disputée ou ses données ne sont pas publiées.") from e
+    try:
+        ses.laps                      # FastF1 ne lève pas d'erreur si les serveurs de F1 refusent la connexion : on le détecte ici
+    except Exception as e:
+        raise RaceDataUnavailable(
+            "Les serveurs de F1 n'ont renvoyé aucune donnée de tours. Causes possibles : séance pas encore publiée, "
+            "ou hébergement bloqué par F1 (fréquent sur Streamlit Cloud). Essayez en local ou une autre séance.") from e
     timed = name not in ("Race", "Sprint")
     circ = circuit_name(str(ses.event.get("Location") or ""), "")
     label = f"{ses.event['EventName']} {year}" + (f" · {circ}" if circ else "") + ("" if name == "Race" else f" · {SESSION_FR.get(name, name)}")

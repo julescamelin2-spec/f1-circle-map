@@ -375,6 +375,27 @@ function drawWind(S,t){const w=windNow(t);if(!w||W<420)return;
  else if(view!=='circle'&&D.rot==null){ctx.fillStyle='#7d8696';ctx.fillText('orientation approx.',cx+r+14,cy+22);}
  ctx.restore();}
 // ➜ Dessine toute la carte : circuit, pilotes, trace, projection, abandons.
+// ➜ Vue cercle : une voiture au stand est placée sur l'arc intérieur de la voie des stands (elle reste sur la carte et se fait doubler).
+function pitSlot(s,t,R){const PL=D.pitlane;if(!PL||isOut(s.k,t)||!inPit(s.k,t))return null;
+ const len=((PL.pout-PL.pin)%1+1)%1,u=((s.p-PL.pin)%1+1)%1;let v=u;if(u>len)v=(u-len<1-u)?len:0;
+ return {r:R-36,p:PL.pin+v};}
+// ➜ Dessine la voie des stands : arc intérieur (vue cercle) ou vraie trajectoire (vue tracé), avec l'étiquette PIT.
+function drawPitLane(cx,cy,R){const PL=D.pitlane;if(!PL)return;ctx.save();
+ if(view==='circle'){const len=((PL.pout-PL.pin)%1+1)%1,a0=-Math.PI/2+2*Math.PI*PL.pin,a1=a0+2*Math.PI*len;
+  ctx.strokeStyle='#1c222c';ctx.lineWidth=12;ctx.beginPath();ctx.arc(cx,cy,R-36,a0,a1,false);ctx.stroke();
+  ctx.strokeStyle='#4b5563';ctx.lineWidth=1.2;ctx.setLineDash([4,4]);ctx.beginPath();ctx.arc(cx,cy,R-36,a0,a1,false);ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle='#4b5563';ctx.lineWidth=1.5;for(const a of [a0,a1]){ctx.beginPath();ctx.moveTo(cx+(R-3)*Math.cos(a),cy+(R-3)*Math.sin(a));ctx.lineTo(cx+(R-36)*Math.cos(a),cy+(R-36)*Math.sin(a));ctx.stroke();}
+  const am=(a0+a1)/2;ctx.fillStyle='#7d8696';ctx.font='700 10px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText('PIT',cx+(R-56)*Math.cos(am),cy+(R-56)*Math.sin(am));}
+ else{ctx.strokeStyle='#1c222c';ctx.lineWidth=9;ctx.beginPath();PL.xy.forEach(([x,y],i)=>{const [a,b]=tx(x,y);i?ctx.lineTo(a,b):ctx.moveTo(a,b);});ctx.stroke();
+  ctx.strokeStyle='#4b5563';ctx.lineWidth=1.2;ctx.setLineDash([4,4]);ctx.stroke();ctx.setLineDash([]);
+  const m=PL.xy[Math.floor(PL.xy.length/2)],[a,b]=tx(m[0],m[1]);ctx.fillStyle='#7d8696';ctx.font='700 10px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('PIT',a,b-12);}
+ ctx.restore();}
+// ➜ Vue tracé : ligne d'arrivée (trait blanc perpendiculaire à la piste au point 0 du circuit).
+function drawFinishReal(){const [x0,y0]=tx(D.ref[0][0],D.ref[0][1]),[x1,y1]=tx(D.ref[2][0],D.ref[2][1]);
+ const dx=x1-x0,dy=y1-y0,n=Math.hypot(dx,dy)||1,nx=-dy/n,ny=dx/n;ctx.save();ctx.strokeStyle='#e8ecf3';ctx.lineWidth=3;ctx.lineCap='butt';
+ ctx.beginPath();ctx.moveTo(x0+nx*22,y0+ny*22);ctx.lineTo(x0-nx*22,y0-ny*22);ctx.stroke();
+ ctx.fillStyle='#9aa4b5';ctx.font='600 10px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('ARRIVÉE',x0+nx*40,y0+ny*40);ctx.restore();}
 function drawStage(S,t,st,P){
  ctx.clearRect(0,0,W,H);hits.length=0;const cx=W/2,cy=H/2,R=Math.min(W,H)*0.34;
  ctx.lineCap='round';ctx.lineJoin='round';
@@ -386,7 +407,7 @@ function drawStage(S,t,st,P){
   ctx.strokeStyle='#323a49';ctx.lineWidth=1;
   for(let i=0;i<60;i++){const a=i/60*6.2832,r1=R+13,r2=R+(i%5===0?19:16);
    ctx.beginPath();ctx.moveTo(cx+r1*Math.cos(a),cy+r1*Math.sin(a));ctx.lineTo(cx+r2*Math.cos(a),cy+r2*Math.sin(a));ctx.stroke();}
-  ctx.strokeStyle='#e8ecf3';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(cx,cy-R-24);ctx.lineTo(cx,cy-R+12);ctx.stroke();
+  ctx.strokeStyle='#e8ecf3';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(cx,cy-R-24);ctx.lineTo(cx,cy-R+(D.pitlane?44:12));ctx.stroke();
   ctx.fillStyle='#7d8696';ctx.font='11px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='alphabetic';
   ctx.fillText('ARRIVÉE',cx,cy-R-30);
   ctx.font='600 11px Segoe UI,system-ui';ctx.fillText('PILOTE SUIVI',cx,cy-50);
@@ -402,6 +423,7 @@ function drawStage(S,t,st,P){
   ctx.fillStyle='#7d8696';ctx.font='600 12px Segoe UI,system-ui';ctx.textAlign='left';
   ctx.fillText('Tour '+lapTxt(lap)+' · '+LBL[st],16,24);drawClock(16,48);
  }
+ drawPitLane(cx,cy,R);if(view!=='circle')drawFinishReal();
  if(P&&showProj)ghost(P,cx,cy,R);
  drawSectors(cx,cy,R,fout?null:F);
  // traînée du pilote suivi : dessinée SOUS les autres voitures pour ne rien masquer
@@ -410,13 +432,13 @@ function drawStage(S,t,st,P){
   else{for(let j=0;j<=6;j++){const q=pos(FOC,sim-trail+trail*j/6),[a,b]=tx(q.x,q.y);j?ctx.lineTo(a,b):ctx.moveTo(a,b);}}
   ctx.stroke();ctx.globalAlpha=1;}
  const place=(s,rad,f,label,bg,fg,bd,r)=>{let px,py,ang=0;
-  if(view==='circle'){ang=-Math.PI/2+2*Math.PI*s.p;px=cx+r*Math.cos(ang);py=cy+r*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
+  if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rq=ps?ps.r:r;px=cx+rq*Math.cos(ang);py=cy+rq*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
   dot(s,t,rad,px,py,ang,f,label,bg,fg,bd);};
  const near=new Set();
  if(mode!=='solo'&&fi>=0&&!fout){const a=S[fi-1],b=S[fi+1];
   if(a&&!isOut(a.k,t))near.add(a.k);if(b&&!isOut(b.k,t))near.add(b.k);}
  S.forEach((s,r)=>{const out=isOut(s.k,t);if(s.k===FOC||near.has(s.k))return;if(!out&&mode!=='all')return;if(out&&mode==='solo')return;
-  let px,py,ang=0;if(view==='circle'){ang=-Math.PI/2+2*Math.PI*s.p;const rad=R+((r%3)-1)*17;px=cx+rad*Math.cos(ang);py=cy+rad*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
+  let px,py,ang=0;if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rad=ps?ps.r:R+((r%3)-1)*17;px=cx+rad*Math.cos(ang);py=cy+rad*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
   hits.push({k:s.k,x:px,y:py});ctx.fillStyle=out?GREY:D.colors[s.k];ctx.strokeStyle='#0f1115';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(px,py,out?4.5:5,0,6.2832);ctx.fill();ctx.stroke();
   if(out){ctx.strokeStyle='#0f1115';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(px-2.5,py-2.5);ctx.lineTo(px+2.5,py+2.5);ctx.moveTo(px+2.5,py-2.5);ctx.lineTo(px-2.5,py+2.5);ctx.stroke();}
   ctx.fillStyle=out?'#667085':'#b4bccb';ctx.font='600 10px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -837,6 +859,34 @@ def _per_lap(rd, drv, col, fn, default=None):
     return out
 
 
+# ➜ Gomme de chaque tour d'un pilote ; les tours sans gomme dans les données reprennent celle de leur relais (même train de pneus).
+def _tyres_filled(rd, drv):
+    out = _per_lap(rd, drv, "Compound", lambda v: _TYRE.get(str(v).upper(), "?"), "?")
+    g = rd.laps[rd.laps["Driver"] == drv]
+    if "Stint" in g.columns:
+        stint = {}
+        for ln, st in zip(g["LapNumber"], g["Stint"]):
+            if pd.notna(st):
+                stint[int(ln) - 1] = int(st)
+        known = {}
+        for i, c in enumerate(out):
+            if c != "?" and i in stint:
+                known.setdefault(stint[i], c)
+        for i, c in enumerate(out):
+            if c == "?" and i in stint and stint[i] in known:
+                out[i] = known[stint[i]]
+    last = "?"                                 # sans info de relais : on prolonge la dernière gomme connue jusqu'au prochain arrêt
+    pit_laps = set(int(x) - 1 for x in g.loc[g["PitInTime"].notna(), "LapNumber"]) if "PitInTime" in g.columns else set()
+    for i, c in enumerate(out):
+        if c != "?":
+            last = c
+        elif last != "?":
+            out[i] = last
+        if i in pit_laps:
+            last = "?"
+    return out
+
+
 # ➜ Pour un pilote, renvoie les temps de secteur S1/S2/S3 de chaque tour.
 def _sectors_per_lap(rd, drv):
     """[[s1, s2, s3] par tour] en secondes (None si absent)."""
@@ -906,7 +956,7 @@ def build_payload(rd, focus: str | None = None, pit_loss: float = 21.0, models: 
         lapEnd=[np.round(rd.lap_end[d], 1).tolist() for d in names],
         outT=[None if rd.out_t.get(d) is None else round(rd.out_t[d], 1) for d in names],
         stops=[stops.get(d, []) for d in names],
-        tyres=[_per_lap(rd, d, "Compound", lambda v: _TYRE.get(str(v).upper(), "?"), "?") for d in names],
+        tyres=[_tyres_filled(rd, d) for d in names],
         ages=[_per_lap(rd, d, "TyreLife", lambda v: int(v)) for d in names],
         lapTimes=[_per_lap(rd, d, "LapTime", lambda v: round(v.total_seconds(), 3)) for d in names],
         sectors=[round(float(x), 4) for x in getattr(rd, "sectors", (1 / 3, 2 / 3))],
@@ -916,6 +966,7 @@ def build_payload(rd, focus: str | None = None, pit_loss: float = 21.0, models: 
         timed=bool(getattr(rd, "timed", False)),
         q=_quali_payload(rd, names),
         clock=getattr(rd, 'clock', None),
+        pitlane=getattr(rd, 'pit_lane', None),
         forecast=None,
     )
     return data
@@ -937,7 +988,7 @@ def skeleton_payload(title: str = "Direct", msg: str = "En attente des données 
         totalKnown=False, medLap=90.0, pitLoss=21.0, neu=dict(NEUTRAL_FACTOR), fuel=FUEL_EFFECT_S_PER_LAP,
         models={}, drivers=[], full=[], team=[], grid=[], colors=[], p=[], cum=[], xy=[], ref=[[0, 0], [1, 1]],
         pits=[], status=[], lapEnd=[], outT=[], stops=[], tyres=[], ages=[], lapTimes=[],
-        sectors=[1 / 3, 2 / 3], sec=[], liveSpeed=1.0, liveDelay=0.0, next=next_session, wx=None, rot=None, timed=False, q=None, clock=None, forecast=forecast)
+        sectors=[1 / 3, 2 / 3], sec=[], liveSpeed=1.0, liveDelay=0.0, next=next_session, wx=None, rot=None, timed=False, q=None, clock=None, pitlane=None, forecast=forecast)
 
 
 # ➜ Page HTML du mode direct : elle interroge le service local et se met à jour seule.
