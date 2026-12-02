@@ -1,0 +1,11 @@
+# environnement et caches (ne pas publier)
+.venv/
+__pycache__/
+*.pyc
+.fastf1_cache/
+fastf1_cache/
+cache/
+*.log
+.env
+.streamlit/secrets.toml
+live_data.txt
