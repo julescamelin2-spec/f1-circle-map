@@ -4,6 +4,8 @@ Lancer :  streamlit run app.py
 Streamlit ne sert qu'à choisir et charger la course ; tout le reste (animation, pilote suivi,
 projection de pit stop, analyse par gomme, secteurs) tourne dans le navigateur (f1/anim.py).
 """
+import os
+
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -136,15 +138,31 @@ hc1.markdown('<div class="brand">🏎️ F1 <span>Circle</span> Map</div><div cl
              unsafe_allow_html=True)
 mode = hc2.radio("Mode", ["Replay", "Direct"], horizontal=True, label_visibility="collapsed", key="mode")
 if mode == "Direct":
-    ensure_worker()
-    with top.expander("Options avancées (test / manuel)"):
-        st.markdown("""
+    # ➜ Adresse publique du service de direct (ex. tunnel Cloudflare vers votre PC) : secret Streamlit LIVE_URL ou variable F1_LIVE_URL.
+    live_url = os.environ.get("F1_LIVE_URL", "")
+    try:
+        live_url = live_url or str(st.secrets.get("LIVE_URL", ""))
+    except Exception:
+        pass
+    try:
+        host = str(st.context.headers.get("Host", ""))
+    except Exception:
+        host = "localhost"
+    is_local = host.startswith(("localhost", "127.0.0.1"))
+    if live_url:
+        components.html(build_live_html(live_url.rstrip("/") + "/live.json"), height=1200, scrolling=False)
+    elif is_local:
+        ensure_worker()
+        with top.expander("Options avancées (test / manuel)"):
+            st.markdown("""
 Le service de données démarre tout seul : il détecte la séance en cours (essais, qualifs, sprint, course)
 ou affiche la prochaine avec un compte à rebours. Pour **tester** avec une course passée, arrêtez l'application,
 puis dans un terminal : `python live_worker.py simulate --year 2025 --round 22 --start-min 10`
 (l'application utilisera ce service tant qu'il tourne). Vrai direct : `python -m fastf1 auth f1tv --authenticate` une fois.
 """)
-    components.html(build_live_html("http://127.0.0.1:8765/live.json"), height=1200, scrolling=False)
+        components.html(build_live_html("http://127.0.0.1:8765/live.json"), height=1200, scrolling=False)
+    else:
+        st.info("📡 Le direct n'est pas disponible sur ce site pour le moment. Utilisez le mode **Replay** pour revoir les séances passées.")
     st.stop()
 
 year = hc3.selectbox("Saison", list(range(2026, 2017, -1)), key="year", label_visibility="collapsed")

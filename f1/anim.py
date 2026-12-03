@@ -257,8 +257,9 @@ function gapLaps(d){return d>=1?Math.floor(d)+' T':(d*D.medLap).toFixed(1)+' s';
 const ALL5=['SOFT','MEDIUM','HARD','INTERMEDIATE','WET'];
 // ➜ Modèle d'une gomme : réel si elle a roulé, sinon estimé à partir d'une autre gomme sèche (≈ Soft plus rapide/usure forte, Hard l'inverse).
 function modelOf(nc){if(D.models[nc])return D.models[nc];
- const dry=D.models.MEDIUM||D.models.SOFT||D.models.HARD;if(!dry||nc==='INTERMEDIATE'||nc==='WET')return null;
- const f=nc==='SOFT'?{b:-0.7,d:1.5}:(nc==='HARD'?{b:0.6,d:0.6}:{b:0,d:1});return {base:dry.base+f.b,deg:dry.deg*f.d,est:true};}
+ const dry=D.models.MEDIUM||D.models.SOFT||D.models.HARD;if(!dry)return null;
+ const f={SOFT:{b:-0.7,d:1.5},HARD:{b:0.6,d:0.6},MEDIUM:{b:0,d:1},INTERMEDIATE:{b:5,d:1.6},WET:{b:12,d:1.3}}[nc];   // pneus pluie : ordre de grandeur sur piste sèche
+ return f?{base:dry.base+f.b,deg:dry.deg*f.d,est:true}:null;}
 function sim_(from,total,comp,age,plan){let t=0,c=comp;
  for(let lap=from;lap<=total;lap++){const m=modelOf(c)||D.models[Object.keys(D.models)[0]];
   t+=m.base+m.deg*age-D.fuel*lap;age++;if(plan[lap]){c=plan[lap][0];t+=plan[lap][1];age=1;}}return t;}
@@ -641,14 +642,16 @@ function tyreAdvice(lap,comp,age,st,t,out,lt){
  if(!rows.length)rows=ALL5.map(nc=>({nc,bl:lap,vsc:0,sc:0,gain:modelOf(nc)?0:null}));
  const w=wxNow(t),ws=wetState(t,w),n=Math.max(1,Math.min(8,rem)),stCol=['#3fb950','#f5c542','#58a6ff'][ws.lvl];
  h+='<div class="kv"><span>Piste</span><b style="color:'+stCol+'" title="'+ws.why+'">'+ws.txt.charAt(0).toUpperCase()+ws.txt.slice(1)+'</b></div>';
- h+='<table class="tt"><tr><th>Gomme</th><th>Temps / tour</th><th>Avis</th></tr>';
+ const base=modelOf(comp)?avgPace(comp,age,lap,n):null,fac=st==='SC'?D.neu.SC:(st==='VSC'?D.neu.VSC:1),pitNow=D.pitLoss*fac;
+ h+='<table class="tt"><tr><th>Gomme</th><th title="Écart de rythme par tour vs votre pneu actuel, sans compter l\'arrêt">Rythme</th><th title="Temps gagné (+) ou perdu (−) sur le reste de la course, ARRÊT AUX STANDS INCLUS">Bilan arrêt</th><th>Avis</th></tr>';
  let best=null;
  for(const r of rows){const wetc=(r.nc==='INTERMEDIATE'||r.nc==='WET'),m=modelOf(r.nc),a0=r.nc===comp?age:1,v=verdict(r,comp,w,rem,tot,lap,ws);r.v=v;
-  const reliable=m&&!(ws.lvl>=1&&!wetc)&&!(ws.lvl===0&&wetc),avg=reliable?avgPace(r.nc,a0,lap,n):null,d=(avg==null||lt==null)?null:avg-lt;
-  if(r.nc!==comp&&v.lvl>=1&&(!best||v.lvl>best.v.lvl||(v.lvl===best.v.lvl&&(r.gain||0)>(best.gain||0))))best=r;
-  const L=N2L[r.nc],ok=v.lvl>=1;
-  h+='<tr'+(r.nc===comp?' class="curr"':'')+' title="'+v.txt+(v.why?' · '+v.why:'')+'"><td><span class="tyre" style="border-color:'+TY[L]+';color:'+TY[L]+';background:'+TY[L]+'22">'+L+'</span> '+({SOFT:'Soft',MEDIUM:'Medium',HARD:'Hard',INTERMEDIATE:'Inter',WET:'Pluie'})[r.nc]+(r.nc===comp?' <small>(actuel)</small>':'')+'</td>'+
-   '<td>'+(d==null?'<span style="color:var(--mut)">–</span>':'<span class="'+(d<0?'pos2':'neg')+'">'+(d>0?'+':'')+d.toFixed(1)+' s</span>'+(m&&m.est?'<small title="estimé"> ~</small>':''))+'</td>'+
+  const reliable=m&&!(ws.lvl>=1&&!wetc)&&!(ws.lvl===0&&wetc),avg=reliable?avgPace(r.nc,a0,lap,n):null,d=(avg==null||base==null)?null:avg-base,cur=r.nc===comp;
+  if(!cur&&v.lvl>=1&&(!best||v.lvl>best.v.lvl||(v.lvl===best.v.lvl&&(r.gain||0)>(best.gain||0))))best=r;
+  const L=N2L[r.nc],ok=v.lvl>=1,est=m&&m.est?'<small title="estimé : ce pneu n\'a pas roulé"> ~</small>':'';
+  h+='<tr'+(cur?' class="curr"':'')+' title="'+v.txt+(v.why?' · '+v.why:'')+'"><td><span class="tyre" style="border-color:'+TY[L]+';color:'+TY[L]+';background:'+TY[L]+'22">'+L+'</span> '+({SOFT:'Soft',MEDIUM:'Medium',HARD:'Hard',INTERMEDIATE:'Inter',WET:'Pluie'})[r.nc]+(cur?' <small>(actuel)</small>':'')+'</td>'+
+   '<td>'+(cur?'<span style="color:var(--mut)">réf.</span>':(d==null?'<span style="color:var(--mut)">–</span>':'<span class="'+(d<=0?'pos2':'neg')+'">'+(d>0?'+':'')+d.toFixed(1)+' s</span>'+est))+'</td>'+
+   '<td>'+(cur||!reliable||r.gain==null?'<span style="color:var(--mut)">–</span>':'<span class="'+(r.gain>=0?'pos2':'neg')+'">'+(r.gain>0?'+':'')+r.gain.toFixed(0)+' s</span>')+'</td>'+
    '<td class="ok" style="color:'+(ok?'#3fb950':'#e5484d')+'">'+(ok?'✔':'✘')+'</td></tr>';}
  h+='</table>';
  const cmpWet=(comp==='INTERMEDIATE'||comp==='WET'),nm=x=>({SOFT:'Soft',MEDIUM:'Medium',HARD:'Hard',INTERMEDIATE:'Inter',WET:'Pluie'})[x];
@@ -659,7 +662,7 @@ function tyreAdvice(lap,comp,age,st,t,out,lt){
  else if(cmpWet)rec='Piste sèche : repasser en slick dès que possible.';
  else if(best)rec='Meilleure option : '+nm(best.nc)+' ('+(best.gain>=0?'+':'')+best.gain.toFixed(1)+' s vs rester en piste).';
  else rec='Rester en piste : aucun arrêt ne fait gagner du temps.';
- return h+'<div class="note"><span class="hl">'+rec+'</span><br>Temps = moyenne prévue sur '+n+' tours moins votre dernier tour ('+fmtLap(lt)+'). ✔ = bonne idée, ✘ = non. Survolez une ligne pour la raison.</div>';}
+ return h+'<div class="note"><span class="hl">'+rec+'</span><br>Rythme = écart moyen par tour sur '+n+' tours vs votre pneu actuel (≈ = estimé). Bilan = gain/perte sur le reste de la course <b>arrêt inclus</b> : −'+pitNow.toFixed(0)+' s'+(fac<1?' (tarif '+st+')':'')+' perdus en voie des stands. ✔ = bonne idée, ✘ = non.</div>';}
 // ➜ État de la séance de qualification à l'instant t : segment en cours (Q1/Q2/Q3), temps restant (horloge arrêtée sous drapeau rouge).
 function qState(t){const sg=(D.clock&&D.clock.length)?D.clock:((D.q&&D.q.seg)||[]);if(!sg.length)return {i:0,name:'Q1',phase:'before',rem:0};
  if(t<sg[0].s)return {i:sg[0].i,name:sg[0].n,phase:'before',rem:sg[0].dur};
