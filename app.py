@@ -4,6 +4,7 @@ Lancer :  streamlit run app.py
 Streamlit ne sert qu'à choisir et charger la course ; tout le reste (animation, pilote suivi,
 projection de pit stop, analyse par gomme, secteurs) tourne dans le navigateur (f1/anim.py).
 """
+import hmac
 import os
 
 import streamlit as st
@@ -136,7 +137,45 @@ top = st.container()
 hc1, hc2, hc3 = top.columns([3, 2, 2])
 hc1.markdown('<div class="brand">🏎️ F1 <span>Circle</span> Map</div><div class="sub">Replay circulaire & stratégie</div>',
              unsafe_allow_html=True)
-mode = hc2.radio("Mode", ["Replay", "Direct"], horizontal=True, label_visibility="collapsed", key="mode")
+# ➜ Code d'accès au direct (secret DIRECT_CODE ou variable F1_DIRECT_CODE) : s'il n'existe pas, le direct est libre.
+def _direct_code() -> str:
+    code = os.environ.get("F1_DIRECT_CODE", "")
+    try:
+        code = code or str(st.secrets.get("DIRECT_CODE", ""))
+    except Exception:
+        pass
+    return code
+
+
+# ➜ Pop-up « code d'accès » : valider ouvre le direct, annuler laisse en replay (le pop-up revient au prochain clic sur Direct).
+@st.dialog("🔒 Accès au direct")
+def code_dialog():
+    st.write("Le direct est réservé aux personnes qui ont le code d'accès. Les replays restent libres.")
+    typed = st.text_input("Code d'accès", type="password", key="code_typed")
+    c1, c2 = st.columns(2)
+    if c1.button("Valider", type="primary", use_container_width=True):
+        if hmac.compare_digest(typed.encode(), _direct_code().encode()):
+            st.session_state.unlocked = True
+            st.session_state.goto_direct = True
+            st.rerun()
+        else:
+            st.error("Code incorrect.")
+    if c2.button("Rester en replay", use_container_width=True):
+        st.rerun()
+
+
+# ➜ Quand on clique sur « Direct » sans avoir le code : on ouvre le pop-up et on reste sur Replay.
+def _on_mode_change():
+    if st.session_state.get("mode") == "Direct" and _direct_code() and not st.session_state.get("unlocked"):
+        st.session_state.ask_code = True
+        st.session_state.mode = "Replay"
+
+
+if st.session_state.pop("goto_direct", False):
+    st.session_state.mode = "Direct"
+mode = hc2.radio("Mode", ["Replay", "Direct"], horizontal=True, label_visibility="collapsed", key="mode", on_change=_on_mode_change)
+if st.session_state.pop("ask_code", False):
+    code_dialog()
 if mode == "Direct":
     # ➜ Adresse publique du service de direct (ex. tunnel Cloudflare vers votre PC) : secret Streamlit LIVE_URL ou variable F1_LIVE_URL.
     live_url = os.environ.get("F1_LIVE_URL", "")
