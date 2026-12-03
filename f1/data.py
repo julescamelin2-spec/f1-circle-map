@@ -513,8 +513,8 @@ def load_race(year: int, gp: int | str, step: float = 2.0, session: str = "Cours
         ses.laps                      # FastF1 ne lève pas d'erreur si les serveurs de F1 refusent la connexion : on le détecte ici
     except Exception as e:
         raise RaceDataUnavailable(
-            "Les serveurs de F1 n'ont renvoyé aucune donnée de tours. Causes possibles : séance pas encore publiée, "
-            "ou hébergement bloqué par F1 (fréquent sur Streamlit Cloud). Essayez en local ou une autre séance.") from e
+            "Les données de F1 sont inaccessibles depuis ce serveur : FastF1 exige désormais un compte F1 connecté "
+            "(F1_USERNAME / F1_PASSWORD) et ce site n'en a pas. En local, où vous êtes connecté, ça fonctionne.") from e
     timed = name not in ("Race", "Sprint")
     circ = circuit_name(str(ses.event.get("Location") or ""), "")
     label = f"{ses.event['EventName']} {year}" + (f" · {circ}" if circ else "") + ("" if name == "Race" else f" · {SESSION_FR.get(name, name)}")
