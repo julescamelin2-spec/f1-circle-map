@@ -331,13 +331,13 @@ function ghost(P,cx,cy,R){
  }
 }
 // ➜ Dessine un pilote (point, nom, écart) sur la carte.
-function dot(s,t,rad,px,py,ang,f,label,bg,fg,bd){
+function dot(s,t,rad,px,py,ang,f,label,bg,fg,bd,ld){
  const k=s.k,out=isOut(k,t),col=out?GREY:D.colors[k];hits.push({k,x:px,y:py});
  ctx.fillStyle=col;ctx.strokeStyle=f?AC:'#0f1115';ctx.lineWidth=f?3:2;ctx.beginPath();
  if(!out&&inPit(k,t)){ctx.moveTo(px,py-rad-2);ctx.lineTo(px+rad+2,py);ctx.lineTo(px,py+rad+2);ctx.lineTo(px-rad-2,py);ctx.closePath();}
  else ctx.arc(px,py,rad,0,6.2832);
  ctx.fill();ctx.stroke();
- if(label){const lx=view==='circle'?px+Math.cos(ang)*(f?30:26):px,ly=view==='circle'?py+Math.sin(ang)*(f?30:26):py-(f?24:19);
+ if(label){const lx=view==='circle'?px+Math.cos(ang)*(ld!=null?ld:(f?30:26)):px,ly=view==='circle'?py+Math.sin(ang)*(ld!=null?ld:(f?30:26)):py-(f?24:19);
   pill(label,lx,ly,bg,fg,(f?'800 13px':'600 11px')+' Segoe UI,system-ui',bd);}
 }
 // ➜ Vent actuel : direction vers laquelle il souffle (repère X/Y du circuit) et vitesse en km/h.
@@ -433,16 +433,13 @@ function drawStage(S,t,st,P){
   else{for(let j=0;j<=6;j++){const q=pos(FOC,sim-trail+trail*j/6),[a,b]=tx(q.x,q.y);j?ctx.lineTo(a,b):ctx.moveTo(a,b);}}
   ctx.stroke();ctx.globalAlpha=1;}
  const place=(s,rad,f,label,bg,fg,bd,r)=>{let px,py,ang=0;
-  if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rq=ps?ps.r:r;px=cx+rq*Math.cos(ang);py=cy+rq*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
-  dot(s,t,rad,px,py,ang,f,label,bg,fg,bd);};
+  if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rq=ps?ps.r:R;px=cx+rq*Math.cos(ang);py=cy+rq*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
+  dot(s,t,rad,px,py,ang,f,label,bg,fg,bd,r>R?58:(r<R?-28:null));};
  const near=new Set();
  if(mode!=='solo'&&fi>=0&&!fout){const a=S[fi-1],b=S[fi+1];
   if(a&&!isOut(a.k,t))near.add(a.k);if(b&&!isOut(b.k,t))near.add(b.k);}
- // ➜ Couloirs : tout le monde sur la ligne ; on écarte seulement les voitures qui se chevaucheraient
- const lane={};{const arr=S.filter(q=>!isOut(q.k,t)&&!inPit(q.k,t)).slice().sort((a,b)=>a.p-b.p);let last=-9,idx=0;
-  arr.forEach(q=>{const d=(q.p-last)*2*Math.PI*R;idx=(d<12)?idx+1:0;last=q.p;lane[q.k]=[0,11,-11][idx%3];});}
  S.forEach((s,r)=>{const out=isOut(s.k,t);if(s.k===FOC||near.has(s.k))return;if(!out&&mode!=='all')return;if(out&&mode==='solo')return;
-  let px,py,ang=0;if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rad=ps?ps.r:R+(lane[s.k]||0);px=cx+rad*Math.cos(ang);py=cy+rad*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
+  let px,py,ang=0;if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rad=ps?ps.r:R;px=cx+rad*Math.cos(ang);py=cy+rad*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
   hits.push({k:s.k,x:px,y:py});ctx.fillStyle=out?GREY:D.colors[s.k];ctx.strokeStyle='#0f1115';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(px,py,out?4.5:5,0,6.2832);ctx.fill();ctx.stroke();
   if(out){ctx.strokeStyle='#0f1115';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(px-2.5,py-2.5);ctx.lineTo(px+2.5,py+2.5);ctx.moveTo(px+2.5,py-2.5);ctx.lineTo(px-2.5,py+2.5);ctx.stroke();}
   ctx.fillStyle=out?'#667085':'#b4bccb';ctx.font='600 10px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -796,7 +793,7 @@ function sideTimed(S,t,st){
   const isB=v===best,isS=v===lb,dl=best==null?null:v-best,L=D.tyres[FOC][j]||'?';
   h+='<tr><td>T'+(j+1)+(D.q&&D.q.lapSeg[FOC][j]!=null?'<small> Q'+(D.q.lapSeg[FOC][j]+1)+'</small>':'')+'</td><td style="'+(isS?'color:#b36cff;font-weight:700':(isB?'color:#3fb950;font-weight:700':''))+'">'+fmtLap(v)+'</td><td><span class="tyre" style="border-color:'+(TY[L]||TY['?'])+';color:'+(TY[L]||TY['?'])+';background:'+(TY[L]||TY['?'])+'22">'+L+'</span></td><td>'+(dl==null||dl===0?'–':'<span class="neg">+'+dl.toFixed(3)+'</span>')+'</td></tr>';}
  $('c3').innerHTML=h+'</table><div class="note">Violet = meilleur de la séance · vert = meilleur du pilote.</div>';$('c2').innerHTML=sectorCard(t);
- drawTyre(lap,comp,age||1);
+ drawTyre(lap,comp,age||1);fitFrame();
 }
 // ➜ Met à jour le classement et les cartes d'infos (pilote, arrêt, analyse).
 function side(S,t,st,P){
@@ -840,6 +837,8 @@ function side(S,t,st,P){
  STK=st;$('c3').innerHTML=tyreAdvice(lap,comp,age||1,st,t,out,lt)+stratPlan(S,t,lap,comp,age||1,st,out)+pitSummary(P,st2,tot);
  drawTyre(lap,comp,age||1);
 }
+// ➜ Agrandit le cadre Streamlit à la hauteur du contenu pour que les cartes ne soient plus coupées.
+let _fh=0;function fitFrame(){try{const h=Math.ceil(document.documentElement.scrollHeight)+12;if(Math.abs(h-_fh)>4&&window.frameElement){_fh=h;window.frameElement.style.height=h+'px';}}catch(e){}}
 // ➜ Formate un compte à rebours (jours, h:min:s).
 function fmtCD(ms){ms=Math.max(0,ms);const s=Math.floor(ms/1000),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),x=s%60;
  const p=v=>String(v).padStart(2,'0');return (d>0?d+' j ':'')+p(h)+':'+p(m)+':'+p(x);}

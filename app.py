@@ -189,7 +189,7 @@ if mode == "Direct":
         host = "localhost"
     is_local = host.startswith(("localhost", "127.0.0.1"))
     if live_url:
-        components.html(build_live_html(live_url.rstrip("/") + "/live.json"), height=1200, scrolling=False)
+        components.html(build_live_html(live_url.rstrip("/") + "/live.json"), height=1500, scrolling=True)
     elif is_local:
         ensure_worker()
         with top.expander("Options avancées (test / manuel)"):
@@ -199,7 +199,7 @@ ou affiche la prochaine avec un compte à rebours. Pour **tester** avec une cour
 puis dans un terminal : `python live_worker.py simulate --year 2025 --round 22 --start-min 10`
 (l'application utilisera ce service tant qu'il tourne). Vrai direct : `python -m fastf1 auth f1tv --authenticate` une fois.
 """)
-        components.html(build_live_html("http://127.0.0.1:8765/live.json"), height=1200, scrolling=False)
+        components.html(build_live_html("http://127.0.0.1:8765/live.json"), height=1500, scrolling=True)
     else:
         st.info("📡 Le direct n'est pas disponible sur ce site pour le moment. Utilisez le mode **Replay** pour revoir les séances passées.")
     st.stop()
@@ -290,4 +290,4 @@ top.markdown(
 models, pit_loss = get_models(rd, rd.title)
 
 # ---------------- Tableau de bord (navigateur) ----------------
-components.html(get_html(rd, rd.title, round(pit_loss, 2), models), height=1200, scrolling=False)
+components.html(get_html(rd, rd.title, round(pit_loss, 2), models), height=1500, scrolling=True)
