@@ -7,6 +7,8 @@ Cliquer sur un pilote (classement ou cercle) en fait le pilote suivi.
 """
 from __future__ import annotations
 
+from .i18n import localize
+
 import json
 
 import numpy as np
@@ -1048,10 +1050,10 @@ def build_payload(rd, focus: str | None = None, pit_loss: float = 21.0, models: 
 
 
 # ➜ Insère ces données dans le modèle HTML : page autonome du mode replay.
-def build_html(rd, focus: str | None = None, pit_loss: float = 21.0, models: dict | None = None) -> str:
+def build_html(rd, focus: str | None = None, pit_loss: float = 21.0, models: dict | None = None, lang: str = "fr") -> str:
     """Page HTML autonome (données incluses) pour st.components.html (mode replay)."""
     data = build_payload(rd, focus, pit_loss, models)
-    return _TEMPLATE.replace("__DATA__", json.dumps(data, separators=(",", ":")))
+    return localize(_TEMPLATE.replace("__DATA__", json.dumps(data, separators=(",", ":"))), lang)
 
 
 # ➜ Données vides « en attente » (avec prochaine séance et prévisions) pour le direct.
@@ -1067,8 +1069,8 @@ def skeleton_payload(title: str = "Direct", msg: str = "En attente des données 
 
 
 # ➜ Page HTML du mode direct : elle interroge le service local et se met à jour seule.
-def build_live_html(url: str, every_ms: int = 4000) -> str:
+def build_live_html(url: str, every_ms: int = 4000, lang: str = "fr") -> str:
     """Page du mode direct : interroge `url` (live_worker.py) et se met à jour toute seule."""
     data = skeleton_payload()
     data["live"] = dict(url=url, every=every_ms)
-    return _TEMPLATE.replace("__DATA__", json.dumps(data, separators=(",", ":")))
+    return localize(_TEMPLATE.replace("__DATA__", json.dumps(data, separators=(",", ":"))), lang)
