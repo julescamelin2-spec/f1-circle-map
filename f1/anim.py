@@ -438,8 +438,11 @@ function drawStage(S,t,st,P){
  const near=new Set();
  if(mode!=='solo'&&fi>=0&&!fout){const a=S[fi-1],b=S[fi+1];
   if(a&&!isOut(a.k,t))near.add(a.k);if(b&&!isOut(b.k,t))near.add(b.k);}
+ // ➜ Couloirs : tout le monde sur la ligne ; on écarte seulement les voitures qui se chevaucheraient
+ const lane={};{const arr=S.filter(q=>!isOut(q.k,t)&&!inPit(q.k,t)).slice().sort((a,b)=>a.p-b.p);let last=-9,idx=0;
+  arr.forEach(q=>{const d=(q.p-last)*2*Math.PI*R;idx=(d<12)?idx+1:0;last=q.p;lane[q.k]=[0,11,-11][idx%3];});}
  S.forEach((s,r)=>{const out=isOut(s.k,t);if(s.k===FOC||near.has(s.k))return;if(!out&&mode!=='all')return;if(out&&mode==='solo')return;
-  let px,py,ang=0;if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rad=ps?ps.r:R+((r%3)-1)*17;px=cx+rad*Math.cos(ang);py=cy+rad*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
+  let px,py,ang=0;if(view==='circle'){const ps=pitSlot(s,t,R);ang=-Math.PI/2+2*Math.PI*(ps?ps.p:s.p);const rad=ps?ps.r:R+(lane[s.k]||0);px=cx+rad*Math.cos(ang);py=cy+rad*Math.sin(ang);}else{[px,py]=tx(s.x,s.y);}
   hits.push({k:s.k,x:px,y:py});ctx.fillStyle=out?GREY:D.colors[s.k];ctx.strokeStyle='#0f1115';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(px,py,out?4.5:5,0,6.2832);ctx.fill();ctx.stroke();
   if(out){ctx.strokeStyle='#0f1115';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(px-2.5,py-2.5);ctx.lineTo(px+2.5,py+2.5);ctx.moveTo(px+2.5,py-2.5);ctx.lineTo(px-2.5,py+2.5);ctx.stroke();}
   ctx.fillStyle=out?'#667085':'#b4bccb';ctx.font='600 10px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -661,8 +664,60 @@ function tyreAdvice(lap,comp,age,st,t,out,lt){
  else if(ws.lvl===1)rec=cmpWet?'Garder les '+nm(comp)+' tant que la piste n\'est pas sèche.':'Attendre : piste encore humide.';
  else if(cmpWet)rec='Piste sèche : repasser en slick dès que possible.';
  else if(best)rec='Meilleure option : '+nm(best.nc)+' ('+(best.gain>=0?'+':'')+best.gain.toFixed(1)+' s vs rester en piste).';
- else rec='Rester en piste : aucun arrêt ne fait gagner du temps.';
- return h+'<div class="note"><span class="hl">'+rec+'</span><br>Rythme = écart moyen par tour sur '+n+' tours vs votre pneu actuel (≈ = estimé). Bilan = gain/perte sur le reste de la course <b>arrêt inclus</b> : −'+pitNow.toFixed(0)+' s'+(fac<1?' (tarif '+st+')':'')+' perdus en voie des stands. ✔ = bonne idée, ✘ = non.</div>';}
+ else{const used=new Set((D.tyres[FOC]||[]).slice(0,lap).filter(c=>c==='S'||c==='M'||c==='H'));
+  rec=(used.size<2&&!cmpWet)?'Rester en piste pour l\'instant : un arrêt reste obligatoire (2 gommes), voir la stratégie conseillée.':'Rester en piste : aucun arrêt ne fait gagner du temps.';}
+ return h+'<div class="note"><span class="hl">'+rec+'</span></div>';}
+// ➜ Plan de course : nombre d'arrêts, tours et gommes les plus rapides (usure, rythme du pilote, trafic en sortie des stands, VSC/SC, météo, règle des 2 gommes).
+const planCache={};
+function stratPlan(S,t,lap,comp,age,st,out){
+ let h='<div class="ch" style="margin-top:8px">Stratégie conseillée <small>· '+D.drivers[FOC]+'</small></div>';
+ if(out)return h+'<div class="note">Pilote hors course.</div>';
+ if(lap<4)return h+'<div class="note">Disponible à partir du tour 4.</div>';
+ const tot=D.totalKnown===false?lap+20:D.totalLaps;
+ if(tot-lap+1<=3)return h+'<div class="note">Fin de course : aucun arrêt utile.</div>';
+ const w=wxNow(t),ws=wetState(t,w);
+ if(ws.lvl>=1)return h+'<div class="note">Piste '+(ws.lvl===2?'mouillée':'humide')+' : le choix dépend d\'abord de la météo (voir l\'analyse des gommes). Le plan d\'usure reprendra quand la piste sera sèche.</div>';
+ const key=FOC+'|'+lap+'|'+comp+'|'+age+'|'+st+'|'+Math.round((w&&w.track)||0);if(planCache[key])return h+planCache[key];
+ const DRY=['SOFT','MEDIUM','HARD'].filter(c=>modelOf(c)),BIT={SOFT:1,MEDIUM:2,HARD:4},pc=m=>(m&1)+((m>>1)&1)+((m>>2)&1);
+ if(!DRY.length||!modelOf(comp))return h+'<div class="note">Pas assez de données de rythme.</div>';
+ // pneu ajusté à la température de piste
+ const adj=c=>{const m=modelOf(c);let b=m.base,d=m.deg;if(w&&w.track!=null){if(c==='SOFT'&&w.track>=45)d*=1.15;if(c==='HARD'&&w.track<=25)b+=0.3;}return {b,d};};
+ // écart du pilote par rapport au modèle (médiane sur ses derniers tours propres)
+ const ds=[];for(let j=Math.max(1,lap-7);j<lap-1;j++){const lt=D.lapTimes[FOC][j],cl=L2N[D.tyres[FOC][j]],a=D.ages[FOC][j];
+  if(lt==null||!cl||a==null||a<2||!modelOf(cl))continue;const A=adj(cl);ds.push(lt+D.fuel*(j+1)-(A.b+A.d*a));}
+ ds.sort((a,b)=>a-b);const off=ds.length?Math.max(-3,Math.min(3,ds[Math.floor(ds.length/2)])):0;
+ const hist=(D.tyres[FOC]||[]).slice(0,lap),rule=!hist.some(c=>c==='I'||c==='W');
+ let mask0=0;for(const c of hist){const n=L2N[c];if(n&&BIT[n])mask0|=BIT[n];}if(BIT[comp])mask0|=BIT[comp];
+ const fuel=D.fuel;
+ const fresh=(c,s,e)=>{const A=adj(c),n=e-s+1;return A.b*n+A.d*n*(n+1)/2-fuel*(s+e)*n/2+off*n;};
+ const first=(e)=>{const A=adj(comp),n=e-lap+1;return A.b*n+A.d*(n*age+n*(n-1)/2)-fuel*(lap+e)*n/2+off*n;};
+ // trafic : où ressortirait-on par rapport aux voitures proches (rythme de chacun projeté)
+ const lead=S.find(q=>!isOut(q.k,t)),F=S.find(q=>q.k===FOC),paceOf=k=>{const a=(D.lapTimes[k]||[]).slice(Math.max(0,lapsDone(k,t)-4),lapsDone(k,t)).filter(v=>v!=null).sort((x,y)=>x-y);return a.length?a[Math.floor(a.length/2)]:D.medLap;};
+ const mine=paceOf(FOC),cars=S.filter(q=>q.k!==FOC&&!isOut(q.k,t)).map(q=>({a:(q.cum-F.cum)*D.medLap,dp:paceOf(q.k)-mine}));
+ const fac=st==='SC'?D.neu.SC:(st==='VSC'?D.neu.VSC:1);
+ const exitAt=(b,L)=>{const m=b-lap+1;let pos=1,tr=0;
+  for(const c of cars){const a=c.a-m*c.dp+L;if(a>0){pos++;if(a<2)tr+=1.0;else if(a<5)tr+=0.5;}}return {pos,tr:Math.min(4,tr)};};
+ const pl=(b,fc)=>{const L=D.pitLoss*(b===lap?fc:1),e=exitAt(b,L);return L+(b===lap&&fc<1?0.4*e.tr:e.tr);};
+ const minS=4,memo=new Map();
+ const f=(n,s,c,mask)=>{const k=n+'|'+s+'|'+c+'|'+mask;if(memo.has(k))return memo.get(k);let best={cost:1e18,stops:[]};
+  if(n===0){if(!rule||pc(mask)>=2)best={cost:fresh(c,s,tot),stops:[]};}
+  else for(let b=s+minS-1;b<=tot-minS;b++){const base=fresh(c,s,b)+pl(b,1);
+   for(const c2 of DRY){const r=f(n-1,b+1,c2,mask|BIT[c2]);if(base+r.cost<best.cost)best={cost:base+r.cost,stops:[{lap:b,comp:c2}].concat(r.stops)};}}
+  memo.set(k,best);return best;};
+ const plan=(n,fc)=>{if(n===0)return (!rule||pc(mask0)>=2)?{cost:first(tot),stops:[]}:null;let best=null;
+  for(let b=lap;b<=tot-minS;b++){const base=first(b)+pl(b,fc);for(const c2 of DRY){const r=f(n-1,b+1,c2,mask0|BIT[c2]);
+   if(base+r.cost<best?.cost||!best){if(base+r.cost<1e17)best={cost:base+r.cost,stops:[{lap:b,comp:c2}].concat(r.stops)};}}}return best;};
+ const maxN=Math.min(3,Math.floor((tot-lap)/minS));const plans=[];for(let n=0;n<=maxN;n++){const p=plan(n,fac);if(p)plans.push({n,...p});}
+ if(!plans.length)return h+'<div class="note">Aucun plan valide.</div>';
+ plans.sort((a,b)=>a.cost-b.cost);const best=plans[0];
+ const badge=c=>{const L=N2L[c];return '<span class="tyre" style="border-color:'+TY[L]+';color:'+TY[L]+';background:'+TY[L]+'22">'+L+'</span>';};
+ const nm=x=>({SOFT:'Soft',MEDIUM:'Medium',HARD:'Hard'})[x];
+ // par plan : temps perdu aux stands (perte + trafic) et position estimée à la sortie du 1er arrêt
+ for(const p of plans){let lost=0,pos=null;p.stops.forEach((q,i)=>{const L=D.pitLoss*(q.lap===lap?fac:1),e=exitAt(q.lap,L);lost+=L+(q.lap===lap&&fac<1?0.4*e.tr:e.tr);if(i===0)pos=e.pos;});p.lost=lost;p.pos=pos;}
+ const cur=F?S.indexOf(F)+1:null;
+ let o='<table class="tt"><tr><th>Pit</th><th>Plan</th><th title="Temps perdu aux stands, trafic compris">Perdu</th><th title="Position estimée à la sortie du 1er arrêt">Sortie</th><th>Écart</th></tr>'+
+  plans.map((p,i)=>'<tr'+(i===0?' class="curr"':'')+'><td>'+p.n+'</td><td>'+(p.stops.length?p.stops.map(q=>'T'+q.lap+' '+badge(q.comp)).join(' '):'<span style="color:var(--mut)">aucun</span>')+'</td><td>'+(p.n?'−'+p.lost.toFixed(0)+' s':'–')+'</td><td>'+(p.pos?'P'+p.pos:'P'+cur)+'</td><td>'+(i===0?'<span class="pos2">meilleur</span>':'<span class="neg">+'+(p.cost-best.cost).toFixed(1)+' s</span>')+'</td></tr>').join('')+'</table>';
+ planCache[key]=o;return h+o;}
 // ➜ État de la séance de qualification à l'instant t : segment en cours (Q1/Q2/Q3), temps restant (horloge arrêtée sous drapeau rouge).
 function qState(t){const sg=(D.clock&&D.clock.length)?D.clock:((D.q&&D.q.seg)||[]);if(!sg.length)return {i:0,name:'Q1',phase:'before',rem:0};
  if(t<sg[0].s)return {i:sg[0].i,name:sg[0].n,phase:'before',rem:sg[0].dur};
@@ -782,7 +837,7 @@ function side(S,t,st,P){
    '<div class="kv"><span>Temps perdu (vert)</span><b>'+(st2.some(s=>s.loss!=null)?tot.toFixed(1)+' s':'–')+'</b></div>':'<div class="note">Aucun arrêt.</div>';
  $('c2').innerHTML=sectorCard(t);PITH=h;
  // analyse par gomme, synchronisée sur le tour et le pilote courants
- STK=st;$('c3').innerHTML=tyreAdvice(lap,comp,age||1,st,t,out,lt)+pitSummary(P,st2,tot);
+ STK=st;$('c3').innerHTML=tyreAdvice(lap,comp,age||1,st,t,out,lt)+stratPlan(S,t,lap,comp,age||1,st,out)+pitSummary(P,st2,tot);
  drawTyre(lap,comp,age||1);
 }
 // ➜ Formate un compte à rebours (jours, h:min:s).
@@ -906,6 +961,24 @@ def _sectors_per_lap(rd, drv):
 
 
 # ➜ Transforme la course en dictionnaire JSON que le navigateur lit pour tout dessiner.
+
+# ➜ Retire les relevés météo aberrants (capteur à 0, pics) : ils deviennent « manquants » et ne sont plus tracés.
+def _clean_wx(w):
+    if not w:
+        return w
+    import statistics
+    out = dict(w)
+    for key, tol in (("air", 10), ("track", 15), ("press", 40), ("hum", 45)):
+        v = w.get(key)
+        if not v:
+            continue
+        ok = [x for x in v if x is not None and x > 0]
+        if not ok:
+            continue
+        med = statistics.median(ok)
+        out[key] = [x if (x is not None and x > 0 and abs(x - med) <= tol) else None for x in v]
+    return out
+
 # ➜ Données de qualification (segments, tours par segment, éliminés) mises dans l'ordre des pilotes pour le navigateur.
 def _quali_payload(rd, names):
     q = getattr(rd, "quali", None)
@@ -964,7 +1037,7 @@ def build_payload(rd, focus: str | None = None, pit_loss: float = 21.0, models: 
         lapTimes=[_per_lap(rd, d, "LapTime", lambda v: round(v.total_seconds(), 3)) for d in names],
         sectors=[round(float(x), 4) for x in getattr(rd, "sectors", (1 / 3, 2 / 3))],
         sec=[_sectors_per_lap(rd, d) for d in names],
-        wx=getattr(rd, "weather", None),
+        wx=_clean_wx(getattr(rd, "weather", None)),
         rot=getattr(rd, "rotation", None),
         timed=bool(getattr(rd, "timed", False)),
         q=_quali_payload(rd, names),

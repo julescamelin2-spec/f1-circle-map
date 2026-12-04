@@ -8,4 +8,4 @@ cache/
 *.log
 .env
 .streamlit/secrets.toml
-live_data.txt
+.f1_connecte

@@ -347,10 +347,12 @@ def race_from_session(ses, title: str, step: float = 2.0, partial: bool = False,
         pos_all = ses.pos_data
     except Exception as e:
         raise RaceDataUnavailable("Pas de données de position (télémétrie) pour cette course : "
-                                  "elle n'est pas encore disputée, ou les données ne sont pas publiées.") from e
+                                  "elle n'est pas encore disputée, ou les données ne sont pas publiées."
+                                  " Si la séance a bien eu lieu, FastF1 n'est sans doute pas connecté à votre compte F1 : lancez « python -m fastf1 auth f1tv --authenticate » puis relancez.") from e
     if not pos_all:
         raise RaceDataUnavailable("Pas de données de position (télémétrie) pour cette course : "
-                                  "elle n'est pas encore disputée, ou les données ne sont pas publiées.")
+                                  "elle n'est pas encore disputée, ou les données ne sont pas publiées."
+                                  " Si la séance a bien eu lieu, FastF1 n'est sans doute pas connecté à votre compte F1 : lancez « python -m fastf1 auth f1tv --authenticate » puis relancez.")
 
     # circuit de référence : tour le plus rapide ayant des positions ; sinon on essaie les suivants
     valid = laps[laps["LapTime"].notna()].sort_values("LapTime")
@@ -377,7 +379,8 @@ def race_from_session(ses, title: str, step: float = 2.0, partial: bool = False,
             break
     if cand is None:
         raise RaceDataUnavailable("Pas de données de position exploitables pour cette course "
-                                  "(non disputée, ou données de télémétrie non publiées).")
+                                  "(non disputée, ou données de télémétrie non publiées)."
+                                  " Si la séance a bien eu lieu, FastF1 n'est sans doute pas connecté à votre compte F1 : lancez « python -m fastf1 auth f1tv --authenticate » puis relancez.")
     ref_xy, ref_s = build_reference(ref["X"].to_numpy(), ref["Y"].to_numpy())
 
     # limites des secteurs : position de la voiture de référence à la fin des secteurs 1 et 2
