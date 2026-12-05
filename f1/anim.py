@@ -354,13 +354,18 @@ function drawClock(x,y){if(!D.timed||!D.clock||!D.clock.length)return;const qs=q
  ctx.save();ctx.textAlign='left';ctx.textBaseline='alphabetic';ctx.font='800 16px Segoe UI,system-ui';ctx.fillStyle=c;ctx.fillText(qLabel(qs),x,y);ctx.restore();}
 // ➜ Dessine la boussole du vent sur la carte : flèche = sens où il pousse, + face/arrière/travers pour la voiture suivie.
 function drawWind(S,t){const w=windNow(t);if(!w||W<420)return;
- const F=S.find(s=>s.k===FOC),cx=48,cy=H-52,r=28;let along=null,cross=0;
+ const F=S.find(s=>s.k===FOC),r=28,bw=196,bh=2*r+28;let along=null,cross=0,bx=10,by=H-bh-10,busy=0;
+ // ➜ Vue tracé : la boussole se place dans le coin (bas ou haut, gauche ou droite) où il y a le moins de circuit dessous
+ if(view!=='circle'){const cnt=(x0,y0)=>{let c=0;for(let i=0;i<400;i++){const [X,Y]=refAt(i/400),[a,b]=tx(X,Y);if(a>x0-10&&a<x0+bw+10&&b>y0-10&&b<y0+bh+10)c++;}return c;};
+  const C=[[10,H-bh-10],[W-bw-10,H-bh-10],[10,66],[W-bw-10,112]];let bc=1e9;
+  for(const [x0,y0] of C){const c=cnt(x0,y0);if(c<bc){bc=c;bx=x0;by=y0;}}busy=bc;}
+ const cx=bx+38,cy=by+r+14;
  if(F&&!isOut(FOC,t)){const q=pos(FOC,sim-4),hx=F.x-q.x,hy=F.y-q.y,hn=Math.hypot(hx,hy);
   if(hn>1e-6){const ux=hx/hn,uy=hy/hn;along=w.x*ux+w.y*uy;cross=w.x*uy-w.y*ux;}}
  let ax,ay;
  if(view==='circle'){if(along==null){ax=0;ay=0;}else{ax=cross;ay=-along;}}   // vue cercle : repère de la voiture (haut = sens de marche)
  else{ax=w.x;ay=-w.y;}                                                        // vue tracé : repère réel du circuit
- ctx.save();ctx.fillStyle='rgba(15,17,21,.75)';ctx.strokeStyle='#232933';ctx.lineWidth=1;rr(ctx,10,cy-r-14,196,2*r+28,10);ctx.fill();ctx.stroke();
+ ctx.save();ctx.fillStyle=busy?'rgba(15,17,21,.4)':'rgba(15,17,21,.75)';ctx.strokeStyle='#232933';ctx.lineWidth=1;rr(ctx,bx,by,bw,bh,10);ctx.fill();ctx.stroke();
  ctx.strokeStyle='#323a49';ctx.beginPath();ctx.arc(cx,cy,r,0,6.2832);ctx.stroke();
  ctx.fillStyle='#7d8696';ctx.font='600 10px Segoe UI,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
  if(view==='circle')ctx.fillText('▲ voiture',cx,cy-r-6);

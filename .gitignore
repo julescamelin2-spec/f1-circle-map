@@ -9,3 +9,5 @@ cache/
 .env
 .streamlit/secrets.toml
 .f1_connecte
+
+live_*.txt

@@ -293,10 +293,6 @@ if rd is None:
     st.info(T("Choisissez un Grand Prix dans la liste ci-dessus pour le charger."))
     st.stop()
 
-top.markdown(
-    f'<div class="race-card">✅ <b>{T(rd.title)}</b> · {(T('séance chronométrée') if rd.timed else str(rd.total_laps) + ' ' + T('tours'))} · {len(rd.drivers)} {T('pilotes')}</div>',
-    unsafe_allow_html=True)
-
 models, pit_loss = get_models(rd, rd.title)
 
 # ---------------- Tableau de bord (navigateur) ----------------
