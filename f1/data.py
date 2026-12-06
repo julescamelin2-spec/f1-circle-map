@@ -487,6 +487,94 @@ def race_from_session(ses, title: str, step: float = 2.0, partial: bool = False,
     )
 
 
+# ➜ Mode « positions seules » (direct) : quand les temps au tour sont illisibles (enregistrement démarré en retard…), on affiche quand même les pilotes captés, sans chronos ni stratégie.
+def race_from_positions(ses, title: str, step: float = 2.0) -> RaceData:
+    try:
+        pos_all = {str(k): v for k, v in ses.pos_data.items() if v is not None and len(v) > 20}
+    except Exception as e:
+        raise RaceDataUnavailable("Pas de position reçue pour l'instant.") from e
+    if not pos_all:
+        raise RaceDataUnavailable("Pas de position reçue pour l'instant.")
+
+    def track(df):          # points sur la piste uniquement, avec le temps en secondes
+        d = df
+        if "Status" in d.columns:
+            on = d[d["Status"].astype(str).str.contains("OnTrack", case=False, na=False)]
+            d = on if len(on) > 20 else d
+        d = d[d["X"].notna() & d["Y"].notna()]
+        return d["Time"].dt.total_seconds().to_numpy(), d["X"].to_numpy(float), d["Y"].to_numpy(float)
+
+    # circuit de référence : un tour fermé tiré de la trajectoire du pilote qui a le plus roulé
+    ref_xy = ref_s = None
+    for num, df in sorted(pos_all.items(), key=lambda kv: -len(kv[1])):
+        _, x, y = track(df)
+        if len(x) < 50:
+            continue
+        seg = np.hypot(np.diff(x), np.diff(y))
+        d = np.concatenate([[0.0], np.cumsum(seg)])
+        mv = np.where(d > 50)[0]
+        if not len(mv):
+            continue
+        i0 = int(mv[0])
+        far = np.where(d - d[i0] > 20000)[0]          # au moins ~2 km parcourus
+        if not len(far):
+            continue
+        dist = np.hypot(x[far[0]:] - x[i0], y[far[0]:] - y[i0])
+        near = np.where(dist < 800)[0]                 # retour à moins de 80 m du point de départ
+        if not len(near):
+            continue
+        j = far[0] + int(near[0])
+        j = far[0] + int(np.argmin(dist[: int(near[0]) + 40])) if len(dist) else j
+        ref_xy, ref_s = build_reference(x[i0:j + 1], y[i0:j + 1])
+        break
+    if ref_xy is None:
+        raise RaceDataUnavailable("Pas encore un tour complet de position pour dessiner le circuit.")
+
+    t0 = min(float(track(df)[0][0]) for df in pos_all.values())
+    t1 = max(float(track(df)[0][-1]) for df in pos_all.values())
+    t = np.arange(t0, t1, step)
+    if len(t) < 5:
+        raise RaceDataUnavailable("Pas encore assez de données depuis le départ.")
+
+    drivers, colors, xy, prog, cum, full, team = [], {}, {}, {}, {}, {}, {}
+    for idx, (num, df) in enumerate(sorted(pos_all.items())):
+        try:
+            info = ses.get_driver(num)
+        except Exception:
+            info = {}
+        abbr = _get(info, "Abbreviation") or f"#{num}"
+        ts, x0, y0 = track(df)
+        x = np.interp(t, ts, x0)
+        y = np.interp(t, ts, y0)
+        p = progress_along(ref_xy, ref_s, x, y)
+        dp = np.diff(p, prepend=p[0])
+        c = p + np.cumsum((dp < -0.5).astype(float) - (dp > 0.5).astype(float))
+        drivers.append(abbr)
+        full[abbr], team[abbr] = str(_get(info, "FullName") or abbr), str(_get(info, "TeamName") or "")
+        colors[abbr] = "#" + str(_get(info, "TeamColor")).lstrip("#") if _get(info, "TeamColor") \
+            else _FALLBACK_COLORS[idx % len(_FALLBACK_COLORS)]
+        xy[abbr], prog[abbr], cum[abbr] = np.column_stack([x, y]), p, c - c[0]
+
+    cols_td = ["LapTime", "Time", "LapStartTime", "PitInTime", "PitOutTime",
+               "Sector1Time", "Sector2Time", "Sector3Time", "Sector1SessionTime", "Sector2SessionTime"]
+    laps = pd.DataFrame({"Driver": pd.Series(dtype=str), "DriverNumber": pd.Series(dtype=str),
+                         "LapNumber": pd.Series(dtype=float), "TrackStatus": pd.Series(dtype=str),
+                         "TyreLife": pd.Series(dtype=float), "Compound": pd.Series(dtype=str),
+                         "Stint": pd.Series(dtype=float), "Deleted": pd.Series(dtype=bool),
+                         **{c: pd.Series(dtype="timedelta64[ns]") for c in cols_td}})
+    try:
+        status_iv = _status_intervals(ses.track_status, t1)
+    except Exception:
+        status_iv = []
+    return RaceData(
+        title=title, t=t, drivers=drivers, colors=colors, xy=xy, progress=prog, cum=cum, ref_xy=ref_xy,
+        laps=laps, total_laps=max(1, int(max(float(v.max()) for v in cum.values())) + 1), status=status_iv,
+        pit_windows={d: [] for d in drivers}, lap_end={d: np.array([]) for d in drivers},
+        out_t={d: None for d in drivers}, full=full, team=team, grid={d: 0 for d in drivers},
+        total_known=False, weather=_safe(lambda: weather_series(ses)), rotation=_safe(lambda: _rotation(ses)),
+    )
+
+
 # ➜ Charge une course par année/manche et la convertit, avec messages d'erreur lisibles.
 SESSIONS = {"Course": "Race", "Qualifs": "Qualifying", "Essais 1": "Practice 1", "Essais 2": "Practice 2",
             "Essais 3": "Practice 3", "Sprint": "Sprint", "Q. Sprint": "Sprint Qualifying"}

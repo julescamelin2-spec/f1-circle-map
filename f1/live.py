@@ -29,7 +29,7 @@ import numpy as np
 import pandas as pd
 
 from .anim import build_payload, skeleton_payload
-from .data import RaceData, RaceDataUnavailable, _enable_cache, load_race, race_from_session
+from .data import RaceData, RaceDataUnavailable, _enable_cache, load_race, race_from_session, race_from_positions
 from .strategy import estimate_pit_loss, fit_tyre_models
 
 WORKER_VERSION = 3
@@ -253,6 +253,18 @@ def _recorder(file: str, stop: threading.Event):
         time.sleep(5)
 
 
+
+# ➜ Repli du direct : si les temps au tour sont illisibles mais que des positions arrivent, on affiche quand même les pilotes captés.
+def _publish_positions(hub: Hub, ses, title: str, interval: float, forecast=None) -> bool:
+    try:
+        rd = race_from_positions(ses, title + " · POSITIONS SEULES")
+    except Exception as e:
+        print(f"[direct] positions seules impossibles : {e}")
+        return False
+    _publish(hub, rd, rd.title, {}, 21.0, 1.0, interval, forecast)
+    print(f"[direct] positions seules : {len(rd.drivers)} pilote(s) affiché(s) (pas encore de temps au tour)")
+    return True
+
 # ➜ Mode enregistrement manuel : suit une séance précise (année/manche donnés).
 def run_record(args, hub: Hub):
     stop = threading.Event()
@@ -285,7 +297,7 @@ def run_record(args, hub: Hub):
                           f"analyse en {time.time() - t_start:.0f} s")
                 except RaceDataUnavailable as e:
                     print(f"[direct] en attente de données exploitables : {e}")
-                    if not last_payload_ok:
+                    if not last_payload_ok and not _publish_positions(hub, ses, f"{ses.event['EventName']} {args.year} · {args.session} · DIRECT", args.interval):
                         hub.set({**skeleton_payload(msg=str(e)), "version": int(time.time() * 1000)})
                 except Exception as e:  # analyse impossible sur un fichier partiel : on garde la dernière version
                     print(f"[direct] analyse impossible pour l'instant ({type(e).__name__}: {e})")
@@ -389,7 +401,8 @@ def run_auto(args, hub: Hub):
                         print(f"[auto] mis à jour : {len(rd.drivers)} pilotes, analyse en {time.time() - t0:.0f} s")
                     except RaceDataUnavailable as e:
                         print(f"[auto] en attente de données exploitables : {e}")
-                        if not ok:
+                        if not ok and not _publish_positions(hub, ses, f"{live['event']} {live['year']} · {live['session']} · DIRECT",
+                                                             args.interval, get_forecast(live["location"], live["country"])):
                             hub.set({**skeleton_payload(title=f"{live['event']} · {live['session']}", msg=str(e),
                                                         next_session=_next_info(live)), "version": int(time.time())})
                     except Exception as e:
