@@ -255,9 +255,9 @@ def _recorder(file: str, stop: threading.Event):
 
 
 # ➜ Repli du direct : si les temps au tour sont illisibles mais que des positions arrivent, on affiche quand même les pilotes captés.
-def _publish_positions(hub: Hub, ses, title: str, interval: float, forecast=None) -> bool:
+def _publish_positions(hub: Hub, ses, title: str, interval: float, forecast=None, ld=None) -> bool:
     try:
-        rd = race_from_positions(ses, title + " · POSITIONS SEULES")
+        rd = race_from_positions(ses, title + " · CHRONO PARTIEL", livedata=ld)
     except Exception as e:
         print(f"[direct] positions seules impossibles : {e}")
         return False
@@ -287,7 +287,7 @@ def run_record(args, hub: Hub):
                 t_start = time.time()
                 try:
                     ses = fastf1.get_session(args.year, args.round, args.session)
-                    ses.load(livedata=LiveTimingData(file), laps=True, telemetry=True, weather=True, messages=False)
+                    ses.load(livedata=(ld := LiveTimingData(file)), laps=True, telemetry=True, weather=True, messages=False)
                     title = f"{ses.event['EventName']} {args.year} · {args.session} · DIRECT"
                     rd = race_from_session(ses, title, partial=True, total_laps=args.laps, timed=args.session not in ("R", "S"))
                     models, pit_loss = fit_tyre_models(rd.laps), estimate_pit_loss(rd.laps)
@@ -297,7 +297,7 @@ def run_record(args, hub: Hub):
                           f"analyse en {time.time() - t_start:.0f} s")
                 except RaceDataUnavailable as e:
                     print(f"[direct] en attente de données exploitables : {e}")
-                    if not last_payload_ok and not _publish_positions(hub, ses, f"{ses.event['EventName']} {args.year} · {args.session} · DIRECT", args.interval):
+                    if not last_payload_ok and not _publish_positions(hub, ses, f"{ses.event['EventName']} {args.year} · {args.session} · DIRECT", args.interval, ld=ld):
                         hub.set({**skeleton_payload(msg=str(e)), "version": int(time.time() * 1000)})
                 except Exception as e:  # analyse impossible sur un fichier partiel : on garde la dernière version
                     print(f"[direct] analyse impossible pour l'instant ({type(e).__name__}: {e})")
@@ -391,7 +391,7 @@ def run_auto(args, hub: Hub):
                     last_size, t0 = size, time.time()
                     try:
                         ses = fastf1.get_session(live["year"], live["round"], live["session"])
-                        ses.load(livedata=LiveTimingData(file), laps=True, telemetry=True, weather=True, messages=False)
+                        ses.load(livedata=(ld := LiveTimingData(file)), laps=True, telemetry=True, weather=True, messages=False)
                         title = f"{live['event']} {live['year']} · {live['session']} · DIRECT"
                         rd = race_from_session(ses, title, partial=True, total_laps=None, timed=live["code"] not in ("R", "S"))
                         models, pit_loss = fit_tyre_models(rd.laps), estimate_pit_loss(rd.laps)
@@ -402,7 +402,7 @@ def run_auto(args, hub: Hub):
                     except RaceDataUnavailable as e:
                         print(f"[auto] en attente de données exploitables : {e}")
                         if not ok and not _publish_positions(hub, ses, f"{live['event']} {live['year']} · {live['session']} · DIRECT",
-                                                             args.interval, get_forecast(live["location"], live["country"])):
+                                                             args.interval, get_forecast(live["location"], live["country"]), ld=ld):
                             hub.set({**skeleton_payload(title=f"{live['event']} · {live['session']}", msg=str(e),
                                                         next_session=_next_info(live)), "version": int(time.time())})
                     except Exception as e:

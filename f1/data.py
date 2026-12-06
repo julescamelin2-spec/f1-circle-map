@@ -487,8 +487,61 @@ def race_from_session(ses, title: str, step: float = 2.0, partial: bool = False,
     )
 
 
+# ➜ Lit dans l'enregistrement du direct les infos de chronométrage F1 (noms, tours, stands, abandons, drapeaux) sans passer par les tours FastF1.
+def _read_live(livedata) -> dict:
+    out = {"names": {}, "laps": {}, "pits": {}, "retired": {}, "status": [], "total": None}
+    if livedata is None:
+        return out
+
+    def cat(name):
+        try:
+            return list(livedata.get(name)) if livedata.has(name) else []
+        except Exception:
+            return []
+
+    def secs(ts):
+        try:
+            return float(pd.Timedelta(ts).total_seconds())
+        except Exception:
+            return None
+
+    for _, m in cat("DriverList"):
+        if isinstance(m, dict):
+            for num, d in m.items():
+                if isinstance(d, dict):
+                    out["names"].setdefault(str(num), {}).update(d)
+    for ts, m in cat("TimingData"):
+        t, lines = secs(ts), (m.get("Lines") if isinstance(m, dict) else None)
+        if t is None or not isinstance(lines, dict):
+            continue
+        for num, d in lines.items():
+            if not isinstance(d, dict):
+                continue
+            num = str(num)
+            if "NumberOfLaps" in d:
+                try:
+                    out["laps"].setdefault(num, []).append((t, int(d["NumberOfLaps"])))
+                except Exception:
+                    pass
+            if "InPit" in d:
+                out["pits"].setdefault(num, []).append((t, bool(d["InPit"])))
+            if d.get("Retired") is True and num not in out["retired"]:
+                out["retired"][num] = t
+    for _, m in cat("LapCount"):
+        if isinstance(m, dict) and m.get("TotalLaps"):
+            try:
+                out["total"] = int(m["TotalLaps"])
+            except Exception:
+                pass
+    for ts, m in cat("TrackStatus"):
+        t = secs(ts)
+        if t is not None and isinstance(m, dict) and "Status" in m:
+            out["status"].append((t, str(m["Status"])))
+    return out
+
+
 # ➜ Mode « positions seules » (direct) : quand les temps au tour sont illisibles (enregistrement démarré en retard…), on affiche quand même les pilotes captés, sans chronos ni stratégie.
-def race_from_positions(ses, title: str, step: float = 2.0) -> RaceData:
+def race_from_positions(ses, title: str, step: float = 2.0, livedata=None) -> RaceData:
     try:
         pos_all = {str(k): v for k, v in ses.pos_data.items() if v is not None and len(v) > 20}
     except Exception as e:
@@ -536,24 +589,64 @@ def race_from_positions(ses, title: str, step: float = 2.0) -> RaceData:
     if len(t) < 5:
         raise RaceDataUnavailable("Pas encore assez de données depuis le départ.")
 
-    drivers, colors, xy, prog, cum, full, team = [], {}, {}, {}, {}, {}, {}
-    for idx, (num, df) in enumerate(sorted(pos_all.items())):
+    live = _read_live(livedata)
+    nums = sorted(pos_all)
+    P, C = {}, {}
+    for num in nums:                                   # progression sur le tour et tours « déroulés » d'après les positions
+        ts, x0, y0 = track(pos_all[num])
+        x, y = np.interp(t, ts, x0), np.interp(t, ts, y0)
+        P[num] = progress_along(ref_xy, ref_s, x, y)
+        dp = np.diff(P[num], prepend=P[num][0])
+        C[num] = P[num] + np.cumsum((dp < -0.5).astype(float) - (dp > 0.5).astype(float))
+        P[num] = (num, x, y)                           # (rangé pour la suite)
+    # ligne d'arrivée réelle : là où le compteur de tours de F1 change, on la lit sur les positions
+    phs = []
+    for num in nums:
+        ev = live["laps"].get(num, [])
+        for (t1_, l1), (t2_, l2) in zip(ev, ev[1:]):
+            if l2 == l1 + 1 and t[0] <= t2_ <= t[-1]:
+                phs.append(float(np.interp(t2_, t, C[num])) % 1.0)
+    p_fin = None
+    if len(phs) >= 3:
+        ang = np.array(phs) * 2 * np.pi
+        p_fin = float((np.arctan2(np.sin(ang).mean(), np.cos(ang).mean()) / (2 * np.pi)) % 1.0)
+        ref_xy = np.roll(ref_xy, -int(round(p_fin * len(ref_xy))), axis=0)    # le point 0 du circuit = la ligne d'arrivée
+        for num in nums:
+            C[num] = C[num] - p_fin
+    k0s = {}
+    for num in nums:                                   # décalage entier : le tour F1 officiel = partie entière
+        ev = [(t_, l_) for t_, l_ in live["laps"].get(num, []) if t[0] <= t_ <= t[-1]]
+        if ev:
+            k0s[num] = int(round(np.median([l_ - np.floor(np.interp(t_, t, C[num])) for t_, l_ in ev])))
+    k_def = int(round(np.median(list(k0s.values())))) if k0s else 0
+
+    drivers, colors, xy, prog, cum, full, team, pits, out_t = [], {}, {}, {}, {}, {}, {}, {}, {}
+    for idx, num in enumerate(nums):
+        nm = live["names"].get(num, {})
         try:
             info = ses.get_driver(num)
         except Exception:
             info = {}
-        abbr = _get(info, "Abbreviation") or f"#{num}"
-        ts, x0, y0 = track(df)
-        x = np.interp(t, ts, x0)
-        y = np.interp(t, ts, y0)
-        p = progress_along(ref_xy, ref_s, x, y)
-        dp = np.diff(p, prepend=p[0])
-        c = p + np.cumsum((dp < -0.5).astype(float) - (dp > 0.5).astype(float))
+        abbr = nm.get("Tla") or _get(info, "Abbreviation") or f"#{num}"
+        _, x, y = P[num]
+        c = C[num] + k0s.get(num, k_def)
+        pp = (c % 1.0) if p_fin is not None else (c % 1.0)
         drivers.append(abbr)
-        full[abbr], team[abbr] = str(_get(info, "FullName") or abbr), str(_get(info, "TeamName") or "")
-        colors[abbr] = "#" + str(_get(info, "TeamColor")).lstrip("#") if _get(info, "TeamColor") \
-            else _FALLBACK_COLORS[idx % len(_FALLBACK_COLORS)]
-        xy[abbr], prog[abbr], cum[abbr] = np.column_stack([x, y]), p, c - c[0]
+        full[abbr] = str(nm.get("FullName") or nm.get("BroadcastName") or _get(info, "FullName") or abbr)
+        team[abbr] = str(nm.get("TeamName") or _get(info, "TeamName") or "")
+        col = nm.get("TeamColour") or _get(info, "TeamColor")
+        colors[abbr] = "#" + str(col).lstrip("#") if col else _FALLBACK_COLORS[idx % len(_FALLBACK_COLORS)]
+        xy[abbr], prog[abbr], cum[abbr] = np.column_stack([x, y]), pp, c
+        w, st_in = [], None                            # stands : de l'entrée à la sortie
+        for t_, inp in live["pits"].get(num, []):
+            if inp and st_in is None:
+                st_in = t_
+            elif not inp and st_in is not None:
+                w.append((st_in, t_)); st_in = None
+        if st_in is not None:
+            w.append((st_in, float(t[-1])))
+        pits[abbr] = w
+        out_t[abbr] = live["retired"].get(num)
 
     cols_td = ["LapTime", "Time", "LapStartTime", "PitInTime", "PitOutTime",
                "Sector1Time", "Sector2Time", "Sector3Time", "Sector1SessionTime", "Sector2SessionTime"]
@@ -562,16 +655,24 @@ def race_from_positions(ses, title: str, step: float = 2.0) -> RaceData:
                          "TyreLife": pd.Series(dtype=float), "Compound": pd.Series(dtype=str),
                          "Stint": pd.Series(dtype=float), "Deleted": pd.Series(dtype=bool),
                          **{c: pd.Series(dtype="timedelta64[ns]") for c in cols_td}})
+    status_iv = []
     try:
-        status_iv = _status_intervals(ses.track_status, t1)
+        ev = sorted(live["status"])
+        for i, (t_, code) in enumerate(ev):
+            lab = _STATUS_MAP.get(code)
+            if lab:
+                status_iv.append((t_, ev[i + 1][0] if i + 1 < len(ev) else float(t[-1]), lab))
+        if not status_iv and livedata is None:
+            status_iv = _status_intervals(ses.track_status, t1)
     except Exception:
         status_iv = []
+    total = live["total"]
     return RaceData(
         title=title, t=t, drivers=drivers, colors=colors, xy=xy, progress=prog, cum=cum, ref_xy=ref_xy,
-        laps=laps, total_laps=max(1, int(max(float(v.max()) for v in cum.values())) + 1), status=status_iv,
-        pit_windows={d: [] for d in drivers}, lap_end={d: np.array([]) for d in drivers},
-        out_t={d: None for d in drivers}, full=full, team=team, grid={d: 0 for d in drivers},
-        total_known=False, weather=_safe(lambda: weather_series(ses)), rotation=_safe(lambda: _rotation(ses)),
+        laps=laps, total_laps=int(total) if total else max(1, int(max(float(v.max()) for v in cum.values())) + 1),
+        status=status_iv, pit_windows=pits, lap_end={d: np.array([]) for d in drivers},
+        out_t=out_t, full=full, team=team, grid={d: 0 for d in drivers},
+        total_known=bool(total), weather=_safe(lambda: weather_series(ses)), rotation=_safe(lambda: _rotation(ses)),
     )
 
 
