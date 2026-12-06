@@ -655,6 +655,18 @@ def race_from_positions(ses, title: str, step: float = 2.0, livedata=None) -> Ra
                          "TyreLife": pd.Series(dtype=float), "Compound": pd.Series(dtype=str),
                          "Stint": pd.Series(dtype=float), "Deleted": pd.Series(dtype=bool),
                          **{c: pd.Series(dtype="timedelta64[ns]") for c in cols_td}})
+    for num, nm in live["names"].items():              # pilote listé par F1 mais sans aucune position reçue : présent au classement, marqué « hors course »
+        abbr = nm.get("Tla") or f"#{num}"
+        if abbr in colors or not isinstance(nm, dict) or not nm.get("Tla"):
+            continue
+        drivers.append(abbr)
+        full[abbr] = str(nm.get("FullName") or abbr)
+        team[abbr] = str(nm.get("TeamName") or "")
+        colors[abbr] = "#" + str(nm["TeamColour"]).lstrip("#") if nm.get("TeamColour") else "#888888"
+        xy[abbr] = np.column_stack([np.full(len(t), ref_xy[0][0]), np.full(len(t), ref_xy[0][1])])
+        prog[abbr], cum[abbr] = np.zeros(len(t)), np.full(len(t), -1.0)
+        pits[abbr], out_t[abbr] = [], float(t[0])
+
     status_iv = []
     try:
         ev = sorted(live["status"])
